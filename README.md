@@ -26,3 +26,22 @@ Projeto estruturado para validar estatisticamente estratégias de **Swing Trade 
 .\.venv\Scripts\python.exe -X utf8 test_paper_trader.py
 .\.venv\Scripts\python.exe -X utf8 run_swingbot.py
 ```
+
+## Agendamento Confiável na Nuvem (Sem Atrasos do Cron do GitHub)
+
+O evento nativo `on: schedule` do GitHub Actions opera em *best-effort* e pode sofrer atrasos de várias horas sob alta carga. Por isso, [`.github/workflows/swingbot.yml`](.github/workflows/swingbot.yml) mantém `schedule` em horários fora de pico (`00:07 UTC` e minuto `:23` de cada hora) como *fallback*, mas recomenda-se disparar `workflow_dispatch` por um agendador externo gratuito (como **cron-job.org**) para execução no minuto exato:
+
+1. No GitHub, crie um **Fine-grained Personal Access Token** restrito ao repositório `palludetti/crypto-swing-bot` com a permissão **Actions: Read and write**.
+2. No **cron-job.org**, crie um job (ex.: a cada 20 minutos, ou `00:05 UTC` = `21:05 BRT` para o fechamento diário):
+   - **Método**: `POST`
+   - **URL**: `https://api.github.com/repos/palludetti/crypto-swing-bot/actions/workflows/swingbot.yml/dispatches`
+   - **Headers**:
+     - `Authorization: Bearer <SEU_TOKEN>`
+     - `Accept: application/vnd.github+json`
+     - `Content-Type: application/json`
+     - `X-GitHub-Api-Version: 2022-11-28`
+   - **Body (JSON)**:
+     ```json
+     {"ref":"main","inputs":{"action":"sync"}}
+     ```
+3. O retorno esperado é `HTTP 204 No Content`, e o workflow inicia em poucos segundos. Como o `paper_trader.py` é idempotente e o workflow usa `concurrency`, disparos próximos do agendador externo e do `schedule` nativo não duplicam operações nem corrompem `paper_state.json`.
