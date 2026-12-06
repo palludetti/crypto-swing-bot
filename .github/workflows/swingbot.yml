@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "Ação manual (sync, pause, resume, sell_all, reset)"
+        description: "Ação manual (sync, pause, resume, sell_all, reset, test_buy)"
         required: false
         default: "sync"
         type: choice
@@ -20,6 +20,7 @@ on:
           - resume
           - sell_all
           - reset
+          - test_buy
       notify_menu:
         description: "Enviar link do Dashboard no Telegram?"
         required: false
