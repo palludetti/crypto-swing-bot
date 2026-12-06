@@ -21,6 +21,7 @@ from paper_portfolio import (
     close_paper_position,
     compute_market_radar,
     default_state,
+    open_paper_position,
     load_state,
     save_state,
 )
@@ -76,6 +77,27 @@ def apply_manual_action(engine: PaperTraderEngine, action: str) -> None:
             engine.tg.send_message(
                 f"⚡ <b>VENDA TOTAL MANUAL (PAPER)</b>: {len(closed)} posição(ões) encerrada(s)."
             )
+    elif action == "test_buy":
+        # Compra simulada de teste (US$ 20 em BTC, stop 5% abaixo) para validar
+        # alerta no Telegram, Dashboard e monitoramento de stop. Encerre com "sell_all".
+        prices = engine.refresh_live_prices()
+        px = float(prices.get("BTCUSDT", 0.0))
+        pos = open_paper_position(
+            state, "BTCUSDT", px, 20.0,
+            stop_price=px * 0.95, don_lo_exit=px * 0.90, atr_val=0.0, momentum_score=0.0,
+        ) if px > 0 else None
+        save_state(state, engine.state_path)
+        if engine.tg.enabled:
+            if pos:
+                engine.tg.send_message(
+                    "🧪 <b>COMPRA DE TESTE (PAPER) — BTCUSDT</b>\n\n"
+                    f"• Entrada: <code>${pos['entry_price']:.2f}</code>\n"
+                    f"• Valor: <b>US$ {pos['alloc_usd']:.2f}</b>\n"
+                    f"• Stop (-5%): <code>${pos['stop_price']:.2f}</code>\n"
+                    "Use a ação <b>sell_all</b> no workflow para encerrar."
+                )
+            else:
+                engine.tg.send_message("⚠️ Compra de teste não executada (BTC já em carteira ou sem preço).")
     elif action == "reset":
         fresh = default_state(state.get("initial_capital_usd", 300.0))
         fresh["last_daily_candle_date"] = state.get("last_daily_candle_date")
@@ -108,7 +130,7 @@ def main() -> None:
     parser.add_argument(
         "--action",
         default="sync",
-        choices=["sync", "pause", "resume", "sell_all", "reset"],
+        choices=["sync", "pause", "resume", "sell_all", "reset", "test_buy"],
         help="Ação manual opcional disparada via workflow_dispatch.",
     )
     parser.add_argument(
