@@ -76,20 +76,42 @@ jobs:
           git config user.name "swingbot-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add paper_state.json twa/status.json
-          if ! git diff --staged --quiet; then
-            git commit -m "chore(state): update paper trading state [skip ci]"
-            for attempt in 1 2 3; do
-              if git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
-                break
-              fi
-              git rebase --abort 2>/dev/null || true
-              if [ "$attempt" -eq 3 ]; then
-                echo "Falha ao enviar estado após 3 tentativas" >&2
-                exit 1
-              fi
-              sleep 3
-            done
+          if git diff --staged --quiet; then
+            echo "Sem mudanças de estado neste ciclo."
+            exit 0
           fi
+          git commit -m "chore(state): update paper trading state [skip ci]"
+          # Os arquivos de estado são snapshots completos gerados a cada ciclo,
+          # então rebase entre duas execuções sobrepostas SEMPRE conflita nos
+          # mesmos campos (updated_at/preços). Em vez de rebase, reaplica-se o
+          # snapshot sobre a main atual — e só se ele não for mais antigo que
+          # o estado remoto (comparado por last_radar.updated_at).
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              echo "Estado publicado na tentativa $attempt."
+              exit 0
+            fi
+            echo "Push rejeitado (tentativa $attempt): outra execução publicou primeiro. Reaplicando snapshot..."
+            cp paper_state.json /tmp/paper_state_local.json
+            cp twa/status.json /tmp/status_local.json
+            git fetch origin "${{ github.ref_name }}"
+            git reset --hard "origin/${{ github.ref_name }}"
+            WINNER=$(python3 -c "import json; f=lambda p: (json.load(open(p)).get('last_radar') or {}).get('updated_at',''); print('local' if f('/tmp/paper_state_local.json') >= f('paper_state.json') else 'origin')")
+            echo "Snapshot vencedor: $WINNER"
+            if [ "$WINNER" = "local" ]; then
+              cp /tmp/paper_state_local.json paper_state.json
+              cp /tmp/status_local.json twa/status.json
+            fi
+            git add paper_state.json twa/status.json
+            if git diff --staged --quiet; then
+              echo "Estado remoto já está igual ou mais novo; nada a publicar."
+              exit 0
+            fi
+            git commit -m "chore(state): update paper trading state [skip ci]"
+            sleep 3
+          done
+          echo "Falha ao enviar estado após 5 tentativas" >&2
+          exit 1
 
       - name: Setup GitHub Pages
         id: pages
