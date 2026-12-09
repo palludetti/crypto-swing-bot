@@ -16,7 +16,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from config import PAPER_CONFIG, STATE_FILE, STRATEGY_CONFIG
+from config import PAPER_CONFIG, PAPER_TEST_MODE, STATE_FILE, STRATEGY_CONFIG
 from indicators import atr, donchian_high, donchian_low, ema, sma
 from strategies import compute_momentum_score
 
@@ -118,6 +118,7 @@ def open_paper_position(
     don_lo_exit: float,
     atr_val: float,
     momentum_score: float,
+    entry_mode: str = "PRINCIPAL",
     fee_rate: float = PAPER_CONFIG["fee_rate"],
     slippage_rate: float = PAPER_CONFIG["slippage_rate"],
     entry_time: Optional[str] = None,
@@ -148,6 +149,7 @@ def open_paper_position(
         "don_lo_exit": float(don_lo_exit),
         "atr_at_entry": float(atr_val),
         "momentum_score": float(momentum_score),
+        "entry_mode": entry_mode,
         "highest_price": exec_price,
     }
     state["positions"][symbol] = pos
@@ -345,6 +347,7 @@ def build_dashboard_snapshot(
             "dist_stop_pct": round(dist_stop_pct, 2),
             "entry_time": pos["entry_time"],
             "momentum_score": float(pos.get("momentum_score", 0.0)),
+            "entry_mode": pos.get("entry_mode", "PRINCIPAL"),
         })
 
     total_equity_usd = cash_usd + positions_value_usd
@@ -366,6 +369,11 @@ def build_dashboard_snapshot(
         "mode": state.get("mode", "PAPER"),
         "paused": bool(state.get("paused", False)),
         "strategy_name": STRATEGY_CONFIG["name"],
+        "test_mode": {
+            "enabled": bool(PAPER_TEST_MODE.get("enabled", False)),
+            "label": PAPER_TEST_MODE.get("label", ""),
+            "max_test_positions": PAPER_TEST_MODE.get("max_test_positions", 0),
+        },
         "usdt_brl": round(float(usdt_brl), 4),
         "summary": {
             "initial_capital_usd": round(initial_cap, 2),

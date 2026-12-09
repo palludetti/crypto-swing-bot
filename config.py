@@ -49,6 +49,22 @@ PAPER_CONFIG = {
     "daily_check_interval_sec": 60,
 }
 
+# MODO TESTE do Paper Trading (aprovado por Caio em 2026-12-08)
+# Objetivo ÚNICO: gerar transações simuladas para validar o robô de ponta a ponta
+# (abertura, stop, fechamento, taxas, dashboard e Telegram) enquanto o filtro macro
+# da estratégia principal (BTC > SMA200) mantém o sistema em caixa em bear market.
+# NÃO faz parte da estratégia validada no backtest e NÃO deve ser usado com capital real.
+# Entradas de teste: pullback de RSI sem filtro macro/de tendência, risco reduzido,
+# no máximo 2 posições simultâneas, marcadas como entry_mode="TESTE" no estado.
+PAPER_TEST_MODE = {
+    "enabled": True,
+    "label": "TESTE RSI Pullback (sem filtro macro)",
+    "rsi_entry_max": 42.0,      # RSI(14) tocou <= 42 nos últimos 3 candles e virou para cima
+    "atr_stop_mult": 2.2,       # Stop mais curto que o da estratégia principal (3.0x ATR)
+    "max_test_positions": 2,    # Limite de posições de teste simultâneas
+    "risk_fraction": 0.5,       # Metade do risco por trade normal (3% -> 1,5% da banca)
+}
+
 WEBAPP_PORT = 8090
 
 

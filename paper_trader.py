@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from config import DATA_DIR, PAPER_CONFIG, STATE_FILE, STRATEGY_CONFIG, UNIVERSE
+from config import DATA_DIR, PAPER_CONFIG, PAPER_TEST_MODE, STATE_FILE, STRATEGY_CONFIG, UNIVERSE
 from market_api import fetch_live_prices, fetch_universe_daily_candles
 from paper_portfolio import (
     build_dashboard_snapshot,
@@ -30,7 +30,7 @@ from paper_portfolio import (
     save_state,
     utc_now_iso,
 )
-from strategies import strategy_donchian_breakout
+from strategies import strategy_donchian_breakout, strategy_rsi_pullback_test
 from telegram_client import TelegramClient
 
 logger = logging.getLogger("swingbot.paper")
@@ -123,7 +123,7 @@ def _compute_signals_universe(raw_1d: dict[str, pd.DataFrame]) -> dict[str, pd.D
     btc_df = raw_1d["BTCUSDT"]
     out = {}
     for sym, df in raw_1d.items():
-        out[sym] = strategy_donchian_breakout(
+        sig = strategy_donchian_breakout(
             df,
             btc_daily_df=btc_df,
             entry_period=STRATEGY_CONFIG["entry_period"],
@@ -136,6 +136,23 @@ def _compute_signals_universe(raw_1d: dict[str, pd.DataFrame]) -> dict[str, pd.D
             own_sma_period=STRATEGY_CONFIG["own_sma_period"],
             max_stop_pct=STRATEGY_CONFIG["max_stop_pct"],
         )
+        # Sinais do MODO TESTE (paper apenas): colunas separadas para nunca
+        # contaminar o sinal da estratégia principal validada no backtest.
+        if PAPER_TEST_MODE.get("enabled", False):
+            test_sig = strategy_rsi_pullback_test(
+                df,
+                rsi_entry_max=PAPER_TEST_MODE["rsi_entry_max"],
+                atr_stop_mult=PAPER_TEST_MODE["atr_stop_mult"],
+                exit_period=STRATEGY_CONFIG["exit_period"],
+            )
+            sig["signal_buy_test"] = test_sig["signal_buy"]
+            sig["stop_price_test"] = test_sig["stop_price_init"]
+            sig["test_score"] = test_sig["momentum_score"]
+        else:
+            sig["signal_buy_test"] = False
+            sig["stop_price_test"] = sig["stop_price_init"]
+            sig["test_score"] = 0.0
+        out[sym] = sig
     return out
 
 
@@ -260,6 +277,7 @@ class PaperTraderEngine:
         # 3) Coleta e ranqueia sinais de compra se não estiver pausado
         if not state.get("paused", False):
             candidates = []
+            test_candidates = []
             for sym, df_sig in sigs.items():
                 if sym in state["positions"] or df_sig.empty:
                     continue
@@ -267,18 +285,35 @@ class PaperTraderEngine:
                 if bool(last_row["signal_buy"]):
                     score = float(last_row.get("momentum_score", 0.0))
                     candidates.append((score, sym, last_row))
+                elif bool(last_row.get("signal_buy_test", False)):
+                    test_candidates.append((float(last_row.get("test_score", 0.0)), sym, last_row))
 
             candidates.sort(key=lambda item: item[0], reverse=True)
-            for score, sym, row in candidates:
+            test_candidates.sort(key=lambda item: item[0], reverse=True)
+
+            # Estratégia principal primeiro; MODO TESTE depois, com teto próprio
+            # de posições e risco reduzido (ver PAPER_TEST_MODE em config.py).
+            test_open = sum(
+                1 for p in state["positions"].values() if p.get("entry_mode") == "TESTE"
+            )
+            queue = [(c, False) for c in candidates] + [(c, True) for c in test_candidates]
+            for (score, sym, row), is_test in queue:
                 if len(state["positions"]) >= PAPER_CONFIG["max_positions"]:
                     break
+                if is_test and test_open >= PAPER_TEST_MODE["max_test_positions"]:
+                    continue
                 ref_px = float(live_prices.get(sym, row["close"]))
-                stop_px = float(row["stop_price_init"])
+                stop_px = float(row["stop_price_test"] if is_test else row["stop_price_init"])
                 alloc = compute_position_size_usd(
                     open_equity_usd=open_equity,
                     cash_usd=float(state["cash_usd"]),
                     entry_price=ref_px,
                     stop_price=stop_px,
+                    risk_per_trade_pct=(
+                        PAPER_CONFIG["risk_per_trade_pct"] * PAPER_TEST_MODE["risk_fraction"]
+                        if is_test
+                        else PAPER_CONFIG["risk_per_trade_pct"]
+                    ),
                 )
                 if alloc > 0:
                     pos = open_paper_position(
@@ -290,9 +325,12 @@ class PaperTraderEngine:
                         don_lo_exit=float(row["don_lo"]),
                         atr_val=float(row["atr"]),
                         momentum_score=score,
+                        entry_mode="TESTE" if is_test else "PRINCIPAL",
                     )
                     if pos:
                         buys_done.append(pos)
+                        if is_test:
+                            test_open += 1
 
         state["last_daily_candle_date"] = latest_date
         snap = build_dashboard_snapshot(state, live_prices, self.usdt_brl)
@@ -328,8 +366,9 @@ class PaperTraderEngine:
 
         for pos in buys:
             dist_pct = ((pos["entry_price"] - pos["stop_price"]) / pos["entry_price"]) * 100.0
+            mode_tag = " [MODO TESTE]" if pos.get("entry_mode") == "TESTE" else ""
             self.tg.send_message(
-                f"🚀 <b>COMPRA EXECUTADA (PAPER) — {pos['symbol']}</b>\n\n"
+                f"🚀 <b>COMPRA EXECUTADA (PAPER){mode_tag} — {pos['symbol']}</b>\n\n"
                 f"• Preço entrada: <code>${pos['entry_price']:.4f}</code>\n"
                 f"• Valor alocado: <b>US$ {pos['alloc_usd']:.2f}</b>\n"
                 f"• Stop Loss (3×ATR): <code>${pos['stop_price']:.4f}</code> (-{dist_pct:.1f}%)\n"

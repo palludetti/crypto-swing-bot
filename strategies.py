@@ -146,6 +146,39 @@ def strategy_donchian_breakout(
     return out
 
 
+def strategy_rsi_pullback_test(
+    df: pd.DataFrame,
+    rsi_entry_max: float = 42.0,
+    atr_stop_mult: float = 2.2,
+    exit_period: int = 15,
+) -> pd.DataFrame:
+    """
+    Estratégia de TESTE (paper apenas): Pullback de RSI SEM filtro macro e SEM
+    filtro de tendência. Existe para gerar transações simuladas e validar o robô
+    em bear market, quando a estratégia principal fica em caixa por desenho.
+    - Entrada: RSI(14) tocou `rsi_entry_max` ou menos nos últimos 3 candles,
+      agora está subindo (rsi > rsi anterior) e o candle é comprador (close > open).
+    - Stop inicial em `atr_stop_mult * ATR(14)`; saída pela mínima Donchian de
+      `exit_period` candles (mesma saída da estratégia principal) ou pelo stop.
+    - `momentum_score` = 100 - RSI: ordena os candidatos do mais sobrevendido
+      para o menos sobrevendido.
+    Resultados desta estratégia NÃO validam edge: servem só para testar o sistema.
+    """
+    out = df.copy()
+    out["atr"] = atr(out, 14)
+    out["rsi"] = rsi(out["close"], 14)
+    out["don_lo"] = donchian_low(out, exit_period)
+
+    recent_oversold = out["rsi"].rolling(window=3, min_periods=1).min() <= rsi_entry_max
+    turning_up = (out["rsi"] > out["rsi"].shift(1)) & (out["close"] > out["open"])
+    out["signal_buy"] = (recent_oversold & turning_up).fillna(False)
+    out["signal_sell"] = False
+    out["stop_price_init"] = out["close"] - atr_stop_mult * out["atr"]
+    out["tp_price_init"] = np.nan
+    out["momentum_score"] = 100.0 - out["rsi"]
+    return out
+
+
 def strategy_supertrend_adx(
     df: pd.DataFrame,
     btc_daily_df: Optional[pd.DataFrame] = None,
