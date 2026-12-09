@@ -53,6 +53,9 @@
             <span id="badge-paused" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
               PAUSADO
             </span>
+            <span id="badge-test" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+              MODO TESTE
+            </span>
           </div>
           <p id="subtitle-info" class="text-[11px] text-slate-400">Donchian 30/15 • 1D • Simulação US$ 300</p>
         </div>
@@ -311,6 +314,7 @@
       const radar = data.radar || {};
 
       document.getElementById("badge-paused").classList.toggle("hidden", !data.paused);
+      document.getElementById("badge-test").classList.toggle("hidden", !(data.test_mode && data.test_mode.enabled));
       const pauseBtn = document.getElementById("btn-pause-toggle");
       pauseBtn.textContent = data.paused ? "Retomar" : "Pausar";
 
@@ -343,9 +347,12 @@
       const bdist = document.getElementById("btc-dist");
       bdist.textContent = fmtPct(radar.btc_dist_sma200_pct || 0);
       bdist.className = "font-semibold " + ((radar.btc_dist_sma200_pct || 0) >= 0 ? "text-emerald-400" : "text-rose-400");
+      const testOn = Boolean(data.test_mode && data.test_mode.enabled);
       document.getElementById("btc-regime-desc").textContent = btcBull
         ? "Bitcoin acima da média móvel de 200 dias. O robô está autorizado a abrir posições em rompimentos válidos."
-        : "Bitcoin abaixo da média móvel de 200 dias. O escudo macro mantém o robô protegido em USDT contra bear markets.";
+        : testOn
+          ? "Bitcoin abaixo da média móvel de 200 dias: a estratégia principal segue em caixa. O MODO TESTE (pullback de RSI, risco reduzido, máx. " + (data.test_mode.max_test_positions || 2) + " posições) está ativo só para validar o robô — resultados de teste não contam como desempenho da estratégia."
+          : "Bitcoin abaixo da média móvel de 200 dias. O escudo macro mantém o robô protegido em USDT contra bear markets.";
 
       renderEquityChart(data.equity_history || []);
 
@@ -369,6 +376,7 @@
                 <div>
                   <span class="text-sm font-black text-white">${p.ticker}</span>
                   <span class="text-[11px] text-slate-400 ml-1">/ USDT</span>
+                  ${p.entry_mode === "TESTE" ? '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30 ml-1">TESTE</span>' : ''}
                   <p class="text-[11px] text-slate-400">Entrada: ${fmtPx(p.entry_price)} → Atual: <strong class="text-white">${fmtPx(p.current_price)}</strong></p>
                 </div>
                 <div class="text-right">
@@ -512,15 +520,28 @@
         }
       } catch (_) {}
 
-      try {
-        isStaticCloud = true;
-        const res = await fetch("./status.json?t=" + Date.now());
-        if (!res.ok) return;
-        let data = await res.json();
-        data = await applyLiveBinanceOverlay(data);
-        if (data.ok) render(data);
-      } catch (e) {
-        console.error(e);
+      // Fontes estáticas em ordem de frescor:
+      // 1) status.json direto do repo no GitHub (atualizado a cada ciclo do
+      //    GitHub Actions, sem depender de redeploy da Vercel/Pages)
+      // 2) status.json servido junto desta página (pode estar defasado, pois
+      //    os commits de estado usam [skip ci] e não disparam novo deploy)
+      const staticSources = [
+        "https://raw.githubusercontent.com/palludetti/crypto-swing-bot/main/twa/status.json?t=" + Date.now(),
+        "./status.json?t=" + Date.now(),
+      ];
+      isStaticCloud = true;
+      for (const url of staticSources) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) continue;
+          let data = await res.json();
+          if (!data.ok) continue;
+          data = await applyLiveBinanceOverlay(data);
+          render(data);
+          return;
+        } catch (e) {
+          console.warn("Fonte de status indisponível:", url, e);
+        }
       }
     }
 
