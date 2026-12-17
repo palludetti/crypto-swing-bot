@@ -63,6 +63,10 @@ PAPER_TEST_MODE = {
     "atr_stop_mult": 2.2,       # Stop mais curto que o da estratégia principal (3.0x ATR)
     "max_test_positions": 2,    # Limite de posições de teste simultâneas
     "risk_fraction": 0.5,       # Metade do risco por trade normal (3% -> 1,5% da banca)
+    "max_hold_days": 10,        # Saída por tempo SÓ do modo teste: fecha a posição no
+                                # fechamento diário em que completar 10 dias aberta,
+                                # para validar o ciclo de fechamento sem esperar o
+                                # rompimento Donchian. NÃO se aplica à estratégia principal.
 }
 
 WEBAPP_PORT = 8090

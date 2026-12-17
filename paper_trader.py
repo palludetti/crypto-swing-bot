@@ -254,13 +254,27 @@ class PaperTraderEngine:
         sells_done = []
         buys_done = []
 
-        # 1) Processa saídas por sinal Donchian Low (15) e atualiza referência das mantidas
+        # 1) Processa saídas: tempo máximo (só MODO TESTE), sinal Donchian Low (15)
+        #    e atualiza referência das mantidas
         for sym in list(state["positions"].keys()):
             df_sig = sigs.get(sym)
             if df_sig is None or df_sig.empty:
                 continue
             last_row = df_sig.iloc[-1]
             exec_px = float(live_prices.get(sym, last_row["close"]))
+            pos = state["positions"][sym]
+            max_hold = PAPER_TEST_MODE.get("max_hold_days") if PAPER_TEST_MODE.get("enabled", False) else None
+            if max_hold and pos.get("entry_mode") == "TESTE":
+                entry_date = str(pos.get("entry_time", ""))[:10]
+                try:
+                    held_days = (pd.Timestamp(latest_date) - pd.Timestamp(entry_date)).days
+                except Exception:
+                    held_days = 0
+                if held_days >= int(max_hold):
+                    tr = close_paper_position(state, sym, exec_px, reason="TESTE_TEMPO_MAX")
+                    if tr:
+                        sells_done.append(tr)
+                    continue
             if bool(last_row["signal_sell"]):
                 tr = close_paper_position(state, sym, exec_px, reason="SIGNAL_EXIT")
                 if tr:
